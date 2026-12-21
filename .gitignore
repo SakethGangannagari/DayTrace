@@ -1,0 +1,68 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+.pnp
+.pnp.js
+
+# Build output
+dist/
+dist-ssr/
+backend/dist/
+*.local
+
+# Environment variables (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+backend/.env
+backend/.env.local
+backend/.env.*.local
+!.env.example
+!backend/.env.example
+
+# Firebase & Cloud credentials (NEVER commit)
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+functions/node_modules/
+functions/lib/
+*serviceAccount*.json
+*firebase-adminsdk*.json
+google-credentials*.json
+secrets/
+
+# Private keys & certificates (NEVER commit)
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Database dumps & backups containing user data (keep schema & migrations tracked)
+*.sql.gz
+*.sql.zip
+*.bak
+*.dump
+backups/
+dumps/
+*_backup.sql
+*_dump.sql
+*export*.sql
+*data*.sql
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor & OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

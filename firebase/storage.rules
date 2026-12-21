@@ -1,0 +1,31 @@
+rules_version = '2';
+
+// DayTrace — Strict Firebase Storage Security Rules (Prepared for Phase 2+)
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidImage() {
+      return request.resource.contentType.matches('image/(png|jpeg|jpg|webp|gif)')
+        && request.resource.size < 5 * 1024 * 1024;
+    }
+
+    match /users/{userId}/avatars/{fileName} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && isValidImage();
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/entries/{entryId}/{fileName} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && isValidImage();
+      allow delete: if isOwner(userId);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

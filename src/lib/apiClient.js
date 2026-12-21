@@ -1,0 +1,36 @@
+import { auth } from './firebase';
+
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000').replace(/\/+$/, '');
+
+async function getAuthHeaders() {
+  const user = auth?.currentUser;
+  if (!user) {
+    throw new Error('You must be signed in to access DayTrace.');
+  }
+  const token = await user.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+}
+
+export async function apiRequest(path, { method = 'GET', body } = {}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`${API_BASE}/api${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  const isJson = (res.headers.get('content-type') || '').includes('application/json');
+  const data = isJson ? await res.json() : null;
+
+  if (!res.ok) {
+    const message = data?.error || `Request failed (${res.status})`;
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
+  }
+
+  return data;
+}

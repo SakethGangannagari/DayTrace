@@ -1,0 +1,22 @@
+{
+  "name": "daytrace-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DayTrace Express + MySQL (mysql2) REST API with Firebase Admin ID token verification",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch-path=src src/server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "firebase-admin": "^13.1.0",
+    "helmet": "^8.0.0",
+    "mysql2": "^3.12.0",
+    "node-cron": "^3.0.3",
+    "sanitize-html": "^2.14.0"
+  }
+}

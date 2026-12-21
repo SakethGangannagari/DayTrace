@@ -1,0 +1,99 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-[#F8FAFC] text-[#111827] dark:bg-[#0B1120] dark:text-[#F8FAFC];
+  }
+
+  * {
+    @apply border-slate-200/80 dark:border-[#263247];
+  }
+}
+
+@layer components {
+  .dt-card {
+    @apply bg-white dark:bg-[#151F32] rounded-2xl border border-slate-200/80 dark:border-[#263247] shadow-card transition-colors;
+  }
+
+  .dt-card-hover {
+    @apply dt-card hover:border-brand-300 dark:hover:border-brand-700/70 hover:shadow-soft-lg transition-all duration-200;
+  }
+
+  .dt-input {
+    @apply w-full rounded-xl border border-slate-200 dark:border-[#263247] bg-white dark:bg-[#111827] px-3.5 py-2.5 text-sm text-[#111827] dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-brand-600/25 focus:border-brand-600 transition;
+  }
+
+  .dt-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#7C3AED] hover:bg-[#8B5CF6] active:bg-[#6D28D9] text-white font-medium text-sm px-4 py-2.5 shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .dt-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-[#151F32] hover:bg-slate-50 dark:hover:bg-[#1E293B] text-slate-700 dark:text-[#F8FAFC] border border-slate-200 dark:border-[#263247] font-medium text-sm px-4 py-2.5 transition disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .dt-btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 font-medium text-sm px-3 py-2 transition;
+  }
+}
+
+/* Rich text editor and rendered diary prose */
+.diary-prose {
+  @apply text-slate-700 dark:text-slate-300 leading-relaxed text-[15px];
+}
+.diary-prose h1 {
+  @apply text-2xl font-bold text-slate-900 dark:text-white mt-5 mb-2;
+}
+.diary-prose h2 {
+  @apply text-xl font-semibold text-slate-900 dark:text-white mt-4 mb-2;
+}
+.diary-prose h3 {
+  @apply text-lg font-semibold text-slate-900 dark:text-white mt-3 mb-1.5;
+}
+.diary-prose p {
+  @apply mb-3;
+}
+.diary-prose ul {
+  @apply list-disc pl-6 mb-3 space-y-1;
+}
+.diary-prose ol {
+  @apply list-decimal pl-6 mb-3 space-y-1;
+}
+.diary-prose blockquote {
+  @apply border-l-4 border-brand-400 bg-brand-50/70 dark:bg-brand-900/20 px-4 py-2.5 rounded-r-xl italic text-slate-600 dark:text-slate-300 my-3;
+}
+.diary-prose code {
+  @apply rounded-md bg-slate-100 dark:bg-navy-800 px-1.5 py-0.5 text-[13px] font-mono text-brand-700 dark:text-brand-300;
+}
+.diary-prose strong {
+  @apply font-semibold text-slate-900 dark:text-white;
+}
+.diary-prose a {
+  @apply text-brand-600 dark:text-brand-400 underline underline-offset-2;
+}
+
+.editor-editable:empty::before {
+  content: attr(data-placeholder);
+  @apply text-slate-400 dark:text-[#64748B] pointer-events-none;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300 dark:bg-slate-700 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
+}
