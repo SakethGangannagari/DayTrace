@@ -4,6 +4,7 @@ import { Modal } from '../ui/Modal';
 import { CustomDatePicker } from '../ui/CustomDatePicker';
 import { CustomTimePicker } from '../ui/CustomTimePicker';
 import {
+  ENTRY_KINDS,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
@@ -23,6 +24,7 @@ export function TransactionModal({
   const [transactionType, setTransactionType] = useState(
     initialTransaction?.transactionType || initialType
   );
+  const [entryKind, setEntryKind] = useState(initialTransaction?.entryKind || 'standard');
   const [amount, setAmount] = useState(
     initialTransaction ? String(initialTransaction.amount) : ''
   );
@@ -87,6 +89,7 @@ export function TransactionModal({
     try {
       await onSave({
         transactionType,
+        entryKind,
         amount: Number(numAmount.toFixed(2)),
         transactionDate,
         transactionTime,
@@ -265,6 +268,22 @@ export function TransactionModal({
               ))}
             </select>
           </div>
+        </div>
+
+        {/* Classification (keeps Refunds / Cashback / Self-Transfers separate from P/L) */}
+        <div>
+          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            Entry Classification
+          </label>
+          <select
+            value={entryKind}
+            onChange={(e) => setEntryKind(e.target.value)}
+            className="dt-input"
+          >
+            {ENTRY_KINDS.map((k) => (
+              <option key={k.id} value={k.id}>{k.label}</option>
+            ))}
+          </select>
         </div>
 
         {/* Reason / Description */}

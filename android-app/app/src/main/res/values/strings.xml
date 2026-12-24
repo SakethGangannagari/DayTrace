@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">DayTrace UPI Sync</string>
+    <string name="notification_listener_label">DayTrace super.money Payment Sync</string>
+</resources>

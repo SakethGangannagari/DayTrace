@@ -34,7 +34,9 @@ import {
   deleteFinanceTransactionApi,
   fetchFinanceChartsApi,
   fetchFinanceOverviewApi,
+  fetchFinanceSyncStatusApi,
   fetchFinanceTransactionsApi,
+  updateFinanceSyncSettingsApi,
   updateFinanceTransactionApi,
 } from '../lib/apiService';
 import {
@@ -53,6 +55,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { TransactionModal } from '../components/finance/TransactionModal';
 import { FinanceCalendarPopover } from '../components/finance/FinanceCalendarPopover';
 import { FinanceCharts } from '../components/finance/FinanceCharts';
+import { AutoSyncPanel } from '../components/finance/AutoSyncPanel';
 
 const DATE_MODES = [
   { id: 'today', label: 'Today' },
@@ -157,22 +160,24 @@ function PeriodProfitCard({ title, rangeHint, data }) {
           {cmp ? (
             <span
               className={`inline-flex items-center gap-1 font-medium tabular-nums ${
-                cmp.netDelta > 0
+                Number(cmp.netDelta) > 0
                   ? 'text-emerald-600 dark:text-emerald-400'
-                  : cmp.netDelta < 0
+                  : Number(cmp.netDelta) < 0
                   ? 'text-rose-600 dark:text-rose-400'
                   : 'text-slate-500 dark:text-[#94A3B8]'
               }`}
             >
-              {cmp.netDelta > 0 ? '▲' : cmp.netDelta < 0 ? '▼' : '•'}
-              {cmp.netDelta > 0 ? '+' : ''}
-              {formatINR(cmp.netDelta)}
-              {cmp.percentChange !== null && (
-                <span className="opacity-80">
-                  ({cmp.percentChange > 0 ? '+' : ''}
-                  {cmp.percentChange}%)
-                </span>
-              )}
+              {Number(cmp.netDelta) > 0 ? '▲' : Number(cmp.netDelta) < 0 ? '▼' : '•'}
+              {Number(cmp.netDelta) > 0 ? '+' : ''}
+              {formatINR(cmp.netDelta || 0)}
+              {cmp.percentChange !== null &&
+                cmp.percentChange !== undefined &&
+                Number.isFinite(Number(cmp.percentChange)) && (
+                  <span className="opacity-80">
+                    ({Number(cmp.percentChange) > 0 ? '+' : ''}
+                    {Number(cmp.percentChange)}%)
+                  </span>
+                )}
               <span className="text-slate-400 dark:text-[#64748B] font-normal">vs prev</span>
             </span>
           ) : (
@@ -215,6 +220,7 @@ export function FinanceTrackerPage() {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [sortBy, setSortBy] = useState('newest');
@@ -223,6 +229,8 @@ export function FinanceTrackerPage() {
   // Data state
   const [overview, setOverview] = useState(null);
   const [charts, setCharts] = useState(null);
+  const [syncStatus, setSyncStatus] = useState(null);
+  const [syncRefreshing, setSyncRefreshing] = useState(false);
   const [transactions, setTransactions] = useState([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -332,7 +340,7 @@ export function FinanceTrackerPage() {
       !customTo ||
       customFrom > customTo);
 
-  // Fetch summaries + charts
+  // Fetch summaries + charts (Auto Sync status fetched independently so failures never block Finance Tracker)
   const loadAnalytics = useCallback(async () => {
     if (customRangeInvalid) return;
     const [ovData, chData] = await Promise.all([
@@ -343,8 +351,15 @@ export function FinanceTrackerPage() {
         year: activeRange.year,
       }),
     ]);
-    setOverview(ovData);
-    setCharts(chData);
+    setOverview(ovData || null);
+    setCharts(chData || null);
+    fetchFinanceSyncStatusApi()
+      .then((syncData) => {
+        if (syncData) setSyncStatus(syncData);
+      })
+      .catch(() => {
+        // Android Auto Sync unavailable — keep Finance Tracker working independently
+      });
   }, [activeRange.from, activeRange.to, activeRange.year, customRangeInvalid]);
 
   // Fetch paginated transaction history
@@ -354,6 +369,7 @@ export function FinanceTrackerPage() {
       from: activeRange.from,
       to: activeRange.to,
       type: typeFilter,
+      source: sourceFilter,
       category: categoryFilter,
       paymentMethod: paymentFilter,
       q: debouncedQuery,
@@ -361,14 +377,15 @@ export function FinanceTrackerPage() {
       page,
       limit: PAGE_LIMIT,
     });
-    setTransactions(data.transactions || []);
+    setTransactions(Array.isArray(data?.transactions) ? data.transactions : []);
     setPagination(
-      data.pagination || { page: 1, limit: PAGE_LIMIT, total: 0, totalPages: 1 }
+      data?.pagination || { page: 1, limit: PAGE_LIMIT, total: 0, totalPages: 1 }
     );
   }, [
     activeRange.from,
     activeRange.to,
     typeFilter,
+    sourceFilter,
     categoryFilter,
     paymentFilter,
     debouncedQuery,
@@ -511,6 +528,7 @@ export function FinanceTrackerPage() {
     setSearchInput('');
     setDebouncedQuery('');
     setTypeFilter('all');
+    setSourceFilter('all');
     setCategoryFilter('all');
     setPaymentFilter('all');
     setSortBy('newest');
@@ -520,9 +538,42 @@ export function FinanceTrackerPage() {
   const hasExtraFilters =
     Boolean(debouncedQuery) ||
     typeFilter !== 'all' ||
+    sourceFilter !== 'all' ||
     categoryFilter !== 'all' ||
     paymentFilter !== 'all' ||
     sortBy !== 'newest';
+
+  const handleToggleAutoSync = async (updates) => {
+    try {
+      const updated = await updateFinanceSyncSettingsApi(updates);
+      setSyncStatus((prev) => ({ ...(prev || {}), ...updated }));
+      if (updates.enabled !== undefined) {
+        addToast(
+          updates.enabled ? 'UPI Auto Sync enabled.' : 'UPI Auto Sync paused.',
+          'info'
+        );
+      } else if (updates.autoCategorize !== undefined) {
+        addToast(
+          updates.autoCategorize
+            ? 'Automatic merchant categorization enabled.'
+            : 'Automatic categorization paused.',
+          'info'
+        );
+      }
+    } catch (err) {
+      addToast(err?.message || 'Could not update Auto Sync settings.', 'error');
+    }
+  };
+
+  const handleRefreshSync = async () => {
+    setSyncRefreshing(true);
+    try {
+      await refreshAll();
+      addToast('Finance data refreshed.', 'info');
+    } finally {
+      setSyncRefreshing(false);
+    }
+  };
 
   const active = overview?.active || {
     totalIncome: 0,
@@ -535,14 +586,15 @@ export function FinanceTrackerPage() {
   const netMeta = getStatusMeta(active.status);
   const periods = overview?.periods;
 
-  const todayHint = formatShortDate(todayDateStr);
-  const weekBounds = getWeekBoundsMonSun(todayDateStr);
+  const safeToday = todayDateStr || '2026-01-01';
+  const todayHint = formatShortDate(safeToday);
+  const weekBounds = getWeekBoundsMonSun(safeToday);
   const weekHint = `${formatDisplayDate(weekBounds.start, { day: 'numeric', month: 'short' })} – ${formatDisplayDate(
     weekBounds.end,
     { day: 'numeric', month: 'short' }
   )}`;
-  const monthHint = formatDisplayDate(todayDateStr, { month: 'long', year: 'numeric' });
-  const yearHint = todayDateStr.slice(0, 4);
+  const monthHint = formatDisplayDate(safeToday, { month: 'long', year: 'numeric' });
+  const yearHint = safeToday.slice(0, 4);
 
   return (
     <div className="space-y-6 pb-8">
@@ -583,6 +635,14 @@ export function FinanceTrackerPage() {
           </button>
         </div>
       </div>
+
+      {/* UPI Auto Sync (super.money Android Companion App) */}
+      <AutoSyncPanel
+        syncStatus={syncStatus}
+        onToggle={handleToggleAutoSync}
+        onRefresh={handleRefreshSync}
+        refreshing={syncRefreshing}
+      />
 
       {/* Horizontal Date Filter Navigation */}
       <div className="dt-card p-3.5 space-y-3">
@@ -827,12 +887,16 @@ export function FinanceTrackerPage() {
           <div className="text-2xl font-bold text-[#7C3AED] dark:text-[#A78BFA] tabular-nums mt-3">
             {loading && !overview
               ? '—'
-              : active.savingsRate === null
+              : active.savingsRate === null ||
+                active.savingsRate === undefined ||
+                !Number.isFinite(Number(active.savingsRate))
               ? 'N/A'
-              : `${active.savingsRate.toFixed(1)}%`}
+              : `${Number(active.savingsRate).toFixed(1)}%`}
           </div>
           <p className="text-[11px] text-slate-400 dark:text-[#64748B] mt-1">
-            {active.savingsRate === null
+            {active.savingsRate === null ||
+            active.savingsRate === undefined ||
+            !Number.isFinite(Number(active.savingsRate))
               ? 'No income recorded in this period'
               : '((Income − Expenses) / Income) × 100'}
           </p>
@@ -913,7 +977,7 @@ export function FinanceTrackerPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
             <div className="relative lg:col-span-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -975,6 +1039,20 @@ export function FinanceTrackerPage() {
               {PAYMENT_METHODS.map((pm) => (
                 <option key={pm} value={pm}>{pm}</option>
               ))}
+            </select>
+
+            <select
+              value={sourceFilter}
+              onChange={(e) => {
+                setSourceFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by source"
+              className="dt-input py-2 text-xs"
+            >
+              <option value="all">All Sources</option>
+              <option value="manual">Manual</option>
+              <option value="super_money_android">Auto (super.money)</option>
             </select>
 
             <select
@@ -1096,10 +1174,23 @@ export function FinanceTrackerPage() {
                         {tx.category}
                       </td>
                       <td className="py-3 px-3 min-w-[200px] max-w-[320px]">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-semibold text-[#111827] dark:text-[#F8FAFC] truncate">
                             {tx.description}
                           </span>
+                          {tx.isAutoSynced && (
+                            <span
+                              title="Auto-synced from super.money"
+                              className="shrink-0 rounded-md bg-[#F5F3FF] text-[#6D28D9] dark:bg-[#7C3AED]/20 dark:text-[#C4B5FD] px-1.5 py-0.5 text-[10px] font-semibold"
+                            >
+                              Auto
+                            </span>
+                          )}
+                          {tx.entryKind && tx.entryKind !== 'standard' && (
+                            <span className="shrink-0 rounded-md bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800/50 px-1.5 py-0.5 text-[10px] font-semibold capitalize">
+                              {tx.entryKind.replace('_', ' ')}
+                            </span>
+                          )}
                           {isFuture && (
                             <span
                               title="Excluded from actual cash-flow summaries until this date arrives"

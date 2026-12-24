@@ -249,6 +249,46 @@ export async function fetchFinanceChartsApi(params = {}) {
   return apiRequest(`/finance/charts${suffix}`);
 }
 
+export async function fetchFinanceSyncStatusApi() {
+  const { sync } = await apiRequest('/finance/sync-status');
+  return sync;
+}
+
+export async function updateFinanceSyncSettingsApi(payload) {
+  const { sync } = await apiRequest('/finance/sync-settings', {
+    method: 'PUT',
+    body: payload,
+  });
+  return sync;
+}
+
 export async function deleteNotificationApi(id) {
   return apiRequest(`/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// Invite-Only Admin Dashboard (STRICTLY admin-only; never reads private member data)
+export async function fetchAdminMembersApi() {
+  return apiRequest('/admin/members');
+}
+
+export async function addAdminMemberApi(payload) {
+  const { member } = await apiRequest('/admin/members', {
+    method: 'POST',
+    body: payload,
+  });
+  return member;
+}
+
+export async function updateAdminMemberApi(id, payload) {
+  const { member } = await apiRequest(`/admin/members/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+  return member;
+}
+
+export async function removeAdminMemberApi(id) {
+  return apiRequest(`/admin/members/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 }

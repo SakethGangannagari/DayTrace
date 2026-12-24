@@ -142,7 +142,11 @@ router.get('/', async (req, res, next) => {
       attByEntry.get(mapped.entryId).push(mapped);
     }
 
-    const user = mapUserRow(userRows[0], settingsRows[0]);
+    const user = {
+      ...mapUserRow(userRows[0], settingsRows[0]),
+      accessRole: req.user.accessRole || 'member',
+      isAdmin: Boolean(req.user.isAdmin),
+    };
     const entries = entryRows.map((row) => mapEntryRow(row, attByEntry.get(row.id) || []));
 
     res.json({

@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { pool, testDbConnection } from './config/db.js';
-import { requireAuth } from './middleware/auth.js';
+import { requireAdmin, requireAuth } from './middleware/auth.js';
 import { startScheduler } from './jobs/scheduler.js';
 
 import bootstrapRouter from './routes/bootstrap.js';
@@ -14,8 +14,10 @@ import remindersRouter from './routes/reminders.js';
 import notificationsRouter from './routes/notifications.js';
 import searchRouter from './routes/search.js';
 import financeRouter from './routes/finance.js';
+import adminRouter from './routes/admin.js';
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(
@@ -25,9 +27,13 @@ app.use(
       if (!origin || env.frontendOrigins.includes(normalized)) {
         return callback(null, true);
       }
-      return callback(new Error(`Origin ${origin} not allowed by CORS`));
+      const corsErr = new Error(`Origin ${origin} not allowed by CORS`);
+      corsErr.status = 403;
+      return callback(corsErr);
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
 app.use(express.json({ limit: '12mb' }));
@@ -41,6 +47,7 @@ app.get('/api/health', async (_req, res) => {
       database: 'connected',
       databaseName: env.db.database,
       timezone: env.defaultTimezone,
+      schedulerEnabled: env.enableScheduler,
     });
   } catch (err) {
     res.status(503).json({
@@ -61,6 +68,7 @@ app.use('/api/reminders', requireAuth, remindersRouter);
 app.use('/api/notifications', requireAuth, notificationsRouter);
 app.use('/api/search', requireAuth, searchRouter);
 app.use('/api/finance', requireAuth, financeRouter);
+app.use('/api/admin', requireAuth, requireAdmin, adminRouter);
 
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
@@ -89,6 +97,11 @@ const server = app.listen(env.port, '0.0.0.0', () => {
       );
     });
 
+  if (env.adminFirebaseUids.length === 0) {
+    console.warn(
+      '[auth] WARNING: ADMIN_UID is not set in backend/.env. Invite-only mode is blocking all unapproved sign-ins until ADMIN_UID is configured.'
+    );
+  }
   if (env.enableScheduler) {
     cronTask = startScheduler();
     console.log('Scheduled reminder & On This Day memory jobs started (every 30s + startup catch-up).');

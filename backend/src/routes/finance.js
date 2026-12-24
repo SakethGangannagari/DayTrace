@@ -8,8 +8,15 @@ import {
   getTodayDateStrInTz,
   isPastDate,
   parseDateStr,
+  toMysqlDateTime,
 } from '../utils/dateUtils.js';
 import { cleanText } from '../utils/sanitize.js';
+import {
+  VERIFIED_SUPER_MONEY_PACKAGE,
+  buildUpiExternalRef,
+  classifyEntryKind,
+  suggestCategory,
+} from '../utils/upiCategorizer.js';
 
 const router = Router();
 
@@ -120,10 +127,13 @@ function getYearBounds(year) {
   return { start: `${year}-01-01`, end: `${year}-12-31` };
 }
 
+const VALID_ENTRY_KINDS = new Set(['standard', 'refund', 'cashback', 'self_transfer']);
+
 function mapTxRow(row) {
   return {
     id: row.id,
     transactionType: row.transaction_type,
+    entryKind: row.entry_kind || 'standard',
     amount: fromPaise(Math.round(Number(row.amount) * 100)),
     transactionDate: String(row.transaction_date).slice(0, 10),
     transactionTime: trimTime(row.transaction_time),
@@ -131,6 +141,10 @@ function mapTxRow(row) {
     description: row.description,
     paymentMethod: row.payment_method,
     notes: row.notes || '',
+    source: row.source || 'manual',
+    externalRef: row.external_ref || null,
+    merchant: row.merchant || '',
+    isAutoSynced: Boolean(row.is_auto_synced),
     createdAt: fromMysqlDateTime(row.created_at),
     updatedAt: fromMysqlDateTime(row.updated_at),
   };
@@ -165,6 +179,9 @@ async function summarizeRange(uid, start, end, todayCap) {
   if (effectiveEnd < start) {
     return {
       ...buildSummaryObject(0, 0, 0),
+      totalRefunds: 0,
+      totalCashback: 0,
+      totalSelfTransfers: 0,
       start,
       end,
       effectiveEnd,
@@ -172,8 +189,11 @@ async function summarizeRange(uid, start, end, todayCap) {
   }
   const [[row]] = await pool.execute(
     `SELECT
-       COALESCE(SUM(CASE WHEN transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
-       COALESCE(SUM(CASE WHEN transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise,
+       COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
+       COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise,
+       COALESCE(SUM(CASE WHEN entry_kind = 'refund' THEN ROUND(amount * 100) ELSE 0 END), 0) AS refund_paise,
+       COALESCE(SUM(CASE WHEN entry_kind = 'cashback' THEN ROUND(amount * 100) ELSE 0 END), 0) AS cashback_paise,
+       COALESCE(SUM(CASE WHEN entry_kind = 'self_transfer' THEN ROUND(amount * 100) ELSE 0 END), 0) AS transfer_paise,
        COUNT(*) AS tx_count
      FROM financial_transactions
      WHERE user_id = ? AND transaction_date >= ? AND transaction_date <= ?`,
@@ -185,6 +205,9 @@ async function summarizeRange(uid, start, end, todayCap) {
       Number(row?.expense_paise || 0),
       Number(row?.tx_count || 0)
     ),
+    totalRefunds: fromPaise(Number(row?.refund_paise || 0)),
+    totalCashback: fromPaise(Number(row?.cashback_paise || 0)),
+    totalSelfTransfers: fromPaise(Number(row?.transfer_paise || 0)),
     start,
     end,
     effectiveEnd,
@@ -220,6 +243,8 @@ router.get('/transactions', async (req, res, next) => {
       from,
       to,
       type = 'all',
+      entryKind = 'all',
+      source = 'all',
       category = 'all',
       paymentMethod = 'all',
       q = '',
@@ -250,6 +275,14 @@ router.get('/transactions', async (req, res, next) => {
     if (type === 'income' || type === 'expense') {
       clauses.push('transaction_type = ?');
       params.push(type);
+    }
+    if (entryKind && entryKind !== 'all' && VALID_ENTRY_KINDS.has(String(entryKind))) {
+      clauses.push('entry_kind = ?');
+      params.push(String(entryKind));
+    }
+    if (source === 'manual' || source === 'super_money_android') {
+      clauses.push('source = ?');
+      params.push(source);
     }
     if (category && category !== 'all') {
       clauses.push('category = ?');
@@ -340,9 +373,12 @@ function validateTransactionBody(body) {
     return { error: 'Invalid payment method.' };
   }
 
+  const entryKind = VALID_ENTRY_KINDS.has(body.entryKind) ? body.entryKind : 'standard';
+
   return {
     value: {
       transactionType: type,
+      entryKind,
       amountFormatted: fromPaise(paise).toFixed(2),
       transactionDate: parsedDate.dateStr,
       transactionTime: timeParsed.provided ? timeParsed.value : null,
@@ -370,12 +406,13 @@ router.post('/transactions', async (req, res, next) => {
     const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await pool.execute(
       `INSERT INTO financial_transactions
-       (id, user_id, transaction_type, amount, transaction_date, transaction_time, category, description, payment_method, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, user_id, transaction_type, entry_kind, amount, transaction_date, transaction_time, category, description, payment_method, notes, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')`,
       [
         id,
         uid,
         value.transactionType,
+        value.entryKind,
         value.amountFormatted,
         value.transactionDate,
         value.transactionTime,
@@ -420,11 +457,12 @@ router.put('/transactions/:id', async (req, res, next) => {
 
     await pool.execute(
       `UPDATE financial_transactions
-       SET transaction_type = ?, amount = ?, transaction_date = ?, transaction_time = ?,
+       SET transaction_type = ?, entry_kind = ?, amount = ?, transaction_date = ?, transaction_time = ?,
            category = ?, description = ?, payment_method = ?, notes = ?
        WHERE id = ? AND user_id = ?`,
       [
         value.transactionType,
+        value.entryKind,
         value.amountFormatted,
         value.transactionDate,
         value.transactionTime,
@@ -608,7 +646,7 @@ router.get('/summaries/categories', async (req, res, next) => {
     const [rows] = await pool.execute(
       `SELECT category, SUM(ROUND(amount * 100)) AS total_paise, COUNT(*) AS tx_count
        FROM financial_transactions
-       WHERE user_id = ? AND transaction_type = 'expense'
+       WHERE user_id = ? AND entry_kind = 'standard' AND transaction_type = 'expense'
          AND transaction_date >= ? AND transaction_date <= ?
        GROUP BY category
        ORDER BY total_paise DESC`,
@@ -651,8 +689,8 @@ router.get('/charts', async (req, res, next) => {
         ? (
             await pool.execute(
               `SELECT transaction_date,
-                      COALESCE(SUM(CASE WHEN transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
-                      COALESCE(SUM(CASE WHEN transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise
+                      COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
+                      COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise
                FROM financial_transactions
                WHERE user_id = ? AND transaction_date >= ? AND transaction_date <= ?
                GROUP BY transaction_date
@@ -677,7 +715,7 @@ router.get('/charts', async (req, res, next) => {
             await pool.execute(
               `SELECT category, SUM(ROUND(amount * 100)) AS total_paise
                FROM financial_transactions
-               WHERE user_id = ? AND transaction_type = 'expense'
+               WHERE user_id = ? AND entry_kind = 'standard' AND transaction_type = 'expense'
                  AND transaction_date >= ? AND transaction_date <= ?
                GROUP BY category
                ORDER BY total_paise DESC`,
@@ -694,8 +732,8 @@ router.get('/charts', async (req, res, next) => {
     // 3. Monthly Income vs Expenses (Jan–Dec of chartYear)
     const [monthlyRows] = await pool.execute(
       `SELECT MONTH(transaction_date) AS m,
-              COALESCE(SUM(CASE WHEN transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
-              COALESCE(SUM(CASE WHEN transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise
+              COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
+              COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise
        FROM financial_transactions
        WHERE user_id = ? AND transaction_date >= ? AND transaction_date <= ?
        GROUP BY MONTH(transaction_date)`,
@@ -719,8 +757,8 @@ router.get('/charts', async (req, res, next) => {
     // 4. Yearly financial performance chart
     const [yearlyRows] = await pool.execute(
       `SELECT YEAR(transaction_date) AS y,
-              COALESCE(SUM(CASE WHEN transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
-              COALESCE(SUM(CASE WHEN transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise
+              COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'income' THEN ROUND(amount * 100) ELSE 0 END), 0) AS income_paise,
+              COALESCE(SUM(CASE WHEN entry_kind = 'standard' AND transaction_type = 'expense' THEN ROUND(amount * 100) ELSE 0 END), 0) AS expense_paise
        FROM financial_transactions
        WHERE user_id = ? AND transaction_date <= ?
        GROUP BY YEAR(transaction_date)
@@ -742,6 +780,265 @@ router.get('/charts', async (req, res, next) => {
       yearlySeries,
       chartYear,
       today,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// UPI AUTO-SYNC (super.money Android Companion App — strictly isolated per user)
+// ============================================================================
+
+async function getOrCreateSyncSettings(uid) {
+  await pool.execute(
+    `INSERT IGNORE INTO upi_sync_settings (user_id, enabled, auto_categorize, source_package)
+     VALUES (?, 1, 1, ?)`,
+    [uid, VERIFIED_SUPER_MONEY_PACKAGE]
+  );
+  const [[row]] = await pool.execute(
+    'SELECT * FROM upi_sync_settings WHERE user_id = ? LIMIT 1',
+    [uid]
+  );
+  return row;
+}
+
+// GET /api/finance/sync-status
+router.get('/sync-status', async (req, res, next) => {
+  try {
+    await ensureUserExists(req.user);
+    const uid = req.user.uid;
+    const settings = await getOrCreateSyncSettings(uid);
+    const [[counts]] = await pool.execute(
+      `SELECT
+         COALESCE(SUM(CASE WHEN entry_kind = 'refund' THEN ROUND(amount * 100) ELSE 0 END), 0) AS refund_paise,
+         COALESCE(SUM(CASE WHEN entry_kind = 'cashback' THEN ROUND(amount * 100) ELSE 0 END), 0) AS cashback_paise,
+         COALESCE(SUM(CASE WHEN entry_kind = 'self_transfer' THEN ROUND(amount * 100) ELSE 0 END), 0) AS transfer_paise,
+         COALESCE(SUM(CASE WHEN is_auto_synced = 1 THEN 1 ELSE 0 END), 0) AS auto_tx_count
+       FROM financial_transactions
+       WHERE user_id = ?`,
+      [uid]
+    );
+    res.json({
+      sync: {
+        enabled: Boolean(settings.enabled),
+        autoCategorize: Boolean(settings.auto_categorize),
+        sourcePackage: settings.source_package || VERIFIED_SUPER_MONEY_PACKAGE,
+        deviceName: settings.device_name || '',
+        lastSyncAt: fromMysqlDateTime(settings.last_sync_at),
+        lastSyncCount: Number(settings.last_sync_count || 0),
+        totalSyncedCount: Number(settings.total_synced_count || 0),
+        autoTransactionCount: Number(counts?.auto_tx_count || 0),
+        totals: {
+          refunds: fromPaise(Number(counts?.refund_paise || 0)),
+          cashback: fromPaise(Number(counts?.cashback_paise || 0)),
+          selfTransfers: fromPaise(Number(counts?.transfer_paise || 0)),
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/finance/sync-settings
+router.put('/sync-settings', async (req, res, next) => {
+  try {
+    await ensureUserExists(req.user);
+    const uid = req.user.uid;
+    const current = await getOrCreateSyncSettings(uid);
+    const enabled = req.body.enabled !== undefined ? Boolean(req.body.enabled) : Boolean(current.enabled);
+    const autoCategorize =
+      req.body.autoCategorize !== undefined
+        ? Boolean(req.body.autoCategorize)
+        : Boolean(current.auto_categorize);
+    const deviceName =
+      req.body.deviceName !== undefined
+        ? cleanText(req.body.deviceName, 120)
+        : current.device_name || '';
+
+    await pool.execute(
+      `UPDATE upi_sync_settings
+       SET enabled = ?, auto_categorize = ?, device_name = ?
+       WHERE user_id = ?`,
+      [enabled ? 1 : 0, autoCategorize ? 1 : 0, deviceName, uid]
+    );
+
+    const [[updated]] = await pool.execute(
+      'SELECT * FROM upi_sync_settings WHERE user_id = ? LIMIT 1',
+      [uid]
+    );
+    res.json({
+      sync: {
+        enabled: Boolean(updated.enabled),
+        autoCategorize: Boolean(updated.auto_categorize),
+        sourcePackage: updated.source_package || VERIFIED_SUPER_MONEY_PACKAGE,
+        deviceName: updated.device_name || '',
+        lastSyncAt: fromMysqlDateTime(updated.last_sync_at),
+        lastSyncCount: Number(updated.last_sync_count || 0),
+        totalSyncedCount: Number(updated.total_synced_count || 0),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/finance/sync-upi — receives ONLY parsed super.money transaction fields
+router.post('/sync-upi', async (req, res, next) => {
+  try {
+    await ensureUserExists(req.user);
+    const uid = req.user.uid;
+    const settings = await getOrCreateSyncSettings(uid);
+
+    if (!settings.enabled) {
+      return res.status(403).json({
+        error: 'UPI Auto Sync is currently paused in Finance Tracker settings.',
+        code: 'AUTO_SYNC_DISABLED',
+      });
+    }
+
+    const incomingPackage = String(req.body.sourcePackage || '').trim();
+    if (incomingPackage !== VERIFIED_SUPER_MONEY_PACKAGE) {
+      return res.status(400).json({
+        error: `Unsupported source package. Only ${VERIFIED_SUPER_MONEY_PACKAGE} is accepted.`,
+        code: 'INVALID_SOURCE_PACKAGE',
+      });
+    }
+
+    const deviceName = cleanText(req.body.deviceName || settings.device_name || 'Android Companion', 120);
+    const list = Array.isArray(req.body.transactions)
+      ? req.body.transactions.slice(0, 100)
+      : req.body.transaction
+      ? [req.body.transaction]
+      : [];
+
+    if (list.length === 0) {
+      return res.status(400).json({ error: 'Provide at least one transaction to sync.' });
+    }
+
+    const tz = await getUserTimezone(uid);
+    const today = getTodayDateStrInTz(tz);
+    const minOfflineDate = addDaysIso(today, -14);
+
+    let synced = 0;
+    let duplicates = 0;
+    let skipped = 0;
+    const results = [];
+
+    for (const item of list) {
+      // Strictly ignore failed / pending / non-successful transactions
+      const status = String(item?.status || 'success').toLowerCase();
+      if (!['success', 'successful', 'completed', 'paid', 'received'].includes(status)) {
+        skipped += 1;
+        results.push({ status: 'skipped', reason: `Ignored ${status} payment` });
+        continue;
+      }
+
+      const paise = toPaise(item?.amount);
+      if (paise === null || paise <= 0 || paise > 9999999999999) {
+        skipped += 1;
+        results.push({ status: 'skipped', reason: 'Invalid amount' });
+        continue;
+      }
+
+      const parsedDate = parseDateStr(String(item?.transactionDate || today));
+      if (!parsedDate || parsedDate.dateStr > today || parsedDate.dateStr < minOfflineDate) {
+        skipped += 1;
+        results.push({ status: 'skipped', reason: 'Date outside allowed offline sync window (14 days)' });
+        continue;
+      }
+
+      const timeParsed = parseTime24(item?.transactionTime);
+      const txTime = timeParsed.provided && !timeParsed.invalid ? timeParsed.value : null;
+
+      const direction = String(item?.direction || item?.transactionType || 'debit').toLowerCase();
+      const transactionType =
+        direction === 'credit' || direction === 'income' ? 'income' : 'expense';
+
+      // Strip any accidental digits/long strings resembling account numbers or OTPs
+      const rawMerchant = cleanText(item?.merchant || '', 160).replace(/\b\d{9,18}\b/g, '').trim();
+      const rawDesc = cleanText(item?.description || rawMerchant || 'UPI Transaction', 255)
+        .replace(/\b\d{9,18}\b/g, '')
+        .trim();
+
+      const entryKind = classifyEntryKind({
+        merchant: rawMerchant,
+        description: rawDesc,
+        explicitKind: item?.entryKind,
+        direction,
+      });
+
+      const suggestedCat = settings.auto_categorize
+        ? suggestCategory({ merchant: rawMerchant, description: rawDesc, transactionType, entryKind })
+        : transactionType === 'income'
+        ? 'Other Income'
+        : 'Other Expenses';
+
+      const allowedCats = transactionType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+      const category =
+        item?.category && allowedCats.has(item.category) ? item.category : suggestedCat;
+
+      const externalRef = buildUpiExternalRef(uid, {
+        amountPaise: paise,
+        transactionDate: parsedDate.dateStr,
+        transactionTime: txTime,
+        merchant: rawMerchant,
+        transactionType,
+        entryKind,
+        reference: item?.reference || item?.externalRef || '',
+      });
+
+      const description = rawDesc || (rawMerchant ? `UPI · ${rawMerchant}` : 'super.money UPI');
+      const id = `upi-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+      const [insertRes] = await pool.execute(
+        `INSERT IGNORE INTO financial_transactions
+         (id, user_id, transaction_type, entry_kind, amount, transaction_date, transaction_time,
+          category, description, payment_method, notes, source, external_ref, merchant, is_auto_synced)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'UPI', ?, 'super_money_android', ?, ?, 1)`,
+        [
+          id,
+          uid,
+          transactionType,
+          entryKind,
+          fromPaise(paise).toFixed(2),
+          parsedDate.dateStr,
+          txTime,
+          category,
+          description,
+          entryKind === 'standard' ? 'Auto-synced from super.money' : `Auto-synced (${entryKind.replace('_', ' ')})`,
+          externalRef,
+          rawMerchant || null,
+        ]
+      );
+
+      if (insertRes.affectedRows === 0) {
+        duplicates += 1;
+        results.push({ status: 'duplicate', externalRef });
+      } else {
+        synced += 1;
+        results.push({ status: 'synced', id, externalRef, category, entryKind });
+      }
+    }
+
+    const nowMysql = toMysqlDateTime(new Date());
+    await pool.execute(
+      `UPDATE upi_sync_settings
+       SET device_name = ?,
+           last_sync_at = ?,
+           last_sync_count = ?,
+           total_synced_count = total_synced_count + ?
+       WHERE user_id = ?`,
+      [deviceName, nowMysql, synced, synced, uid]
+    );
+
+    res.status(200).json({
+      synced,
+      duplicates,
+      skipped,
+      results,
+      syncedAt: fromMysqlDateTime(nowMysql),
     });
   } catch (err) {
     next(err);

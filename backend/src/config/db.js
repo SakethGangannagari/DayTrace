@@ -13,6 +13,8 @@ export const pool = mysql.createPool({
   dateStrings: true, // Keep DATE/DATETIME as exact strings (prevents UTC midnight shift!)
   timezone: '+00:00',
   charset: 'utf8mb4',
+  ...(env.db.ssl ? { ssl: env.db.ssl } : {}),
+  ...(env.db.allowPublicKeyRetrieval ? { allowPublicKeyRetrieval: true } : {}),
 });
 
 export async function testDbConnection() {

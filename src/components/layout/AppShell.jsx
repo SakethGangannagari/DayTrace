@@ -10,6 +10,7 @@ import {
   Bell,
   BarChart3,
   Wallet,
+  ShieldCheck,
   Settings,
   LogOut,
   Menu,
@@ -47,6 +48,10 @@ export function AppShell() {
     includeLeapDayOnFeb28: preferences.includeLeapDayOnFeb28,
   }).memories.length;
 
+  const navItems = user?.isAdmin
+    ? [...NAV_ITEMS, { to: '/admin', label: 'Admin Dashboard', icon: ShieldCheck }]
+    : NAV_ITEMS;
+
   const initials = (user?.name || 'DT')
     .split(' ')
     .map((p) => p[0])
@@ -83,7 +88,7 @@ export function AppShell() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 space-y-1 pb-4">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           const badgeCount =
             item.badge === 'notifications'

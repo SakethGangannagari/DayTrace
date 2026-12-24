@@ -42,13 +42,15 @@ function ChartEmpty({ message }) {
 }
 
 export function FinanceCharts({ charts }) {
-  const dailySeries = charts?.dailySeries || [];
-  const categoryExpenses = charts?.categoryExpenses || [];
-  const monthlySeries = charts?.monthlySeries || [];
-  const yearlySeries = charts?.yearlySeries || [];
+  const dailySeries = Array.isArray(charts?.dailySeries) ? charts.dailySeries : [];
+  const categoryExpenses = Array.isArray(charts?.categoryExpenses) ? charts.categoryExpenses : [];
+  const monthlySeries = Array.isArray(charts?.monthlySeries) ? charts.monthlySeries : [];
+  const yearlySeries = Array.isArray(charts?.yearlySeries) ? charts.yearlySeries : [];
   const chartYear = charts?.chartYear || new Date().getFullYear();
 
-  const hasMonthlyData = monthlySeries.some((m) => m.income > 0 || m.expenses > 0);
+  const hasMonthlyData = monthlySeries.some(
+    (m) => Number(m?.income || 0) > 0 || Number(m?.expenses || 0) > 0
+  );
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">

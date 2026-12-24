@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `id` VARCHAR(128) NOT NULL COMMENT 'Firebase Auth UID',
   `name` VARCHAR(160) NOT NULL,
   `email` VARCHAR(255) NOT NULL,
+  `access_role` ENUM('admin', 'member') NOT NULL DEFAULT 'member',
   `role` VARCHAR(120) DEFAULT '',
   `location` VARCHAR(160) DEFAULT '',
   `bio` TEXT,
@@ -209,6 +210,7 @@ CREATE TABLE IF NOT EXISTS `financial_transactions` (
   `id` VARCHAR(64) NOT NULL,
   `user_id` VARCHAR(128) NOT NULL COMMENT 'Firebase Auth UID',
   `transaction_type` ENUM('income', 'expense') NOT NULL,
+  `entry_kind` ENUM('standard', 'refund', 'cashback', 'self_transfer') NOT NULL DEFAULT 'standard',
   `amount` DECIMAL(15, 2) NOT NULL COMMENT 'Exact INR currency value (> 0)',
   `transaction_date` DATE NOT NULL COMMENT 'Local calendar date YYYY-MM-DD',
   `transaction_time` TIME DEFAULT NULL COMMENT 'Optional 24-hour time',
@@ -216,11 +218,17 @@ CREATE TABLE IF NOT EXISTS `financial_transactions` (
   `description` VARCHAR(255) NOT NULL COMMENT 'Reason / description',
   `payment_method` VARCHAR(40) NOT NULL DEFAULT 'UPI',
   `notes` TEXT,
+  `source` VARCHAR(32) NOT NULL DEFAULT 'manual',
+  `external_ref` VARCHAR(128) DEFAULT NULL,
+  `merchant` VARCHAR(160) DEFAULT NULL,
+  `is_auto_synced` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_fin_user_external_ref` (`user_id`, `external_ref`),
   KEY `idx_fin_user_date` (`user_id`, `transaction_date` DESC),
   KEY `idx_fin_user_type_date` (`user_id`, `transaction_type`, `transaction_date` DESC),
+  KEY `idx_fin_user_kind_date` (`user_id`, `entry_kind`, `transaction_date` DESC),
   KEY `idx_fin_user_category` (`user_id`, `category`),
   CONSTRAINT `chk_fin_amount_positive` CHECK (`amount` > 0),
   CONSTRAINT `fk_financial_transactions_user`
@@ -263,6 +271,46 @@ CREATE TABLE IF NOT EXISTS `reminder_delivery_logs` (
   KEY `idx_rdl_user_attempted` (`user_id`, `attempted_at` DESC),
   KEY `idx_rdl_reminder` (`reminder_id`),
   CONSTRAINT `fk_rdl_user`
+    FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------------------------
+-- 11. approved_members (invite-only email allowlist & access roles)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `approved_members` (
+  `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+  `email` VARCHAR(255) NOT NULL,
+  `role` ENUM('admin', 'member') NOT NULL DEFAULT 'member',
+  `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+  `firebase_uid` VARCHAR(128) DEFAULT NULL,
+  `display_name` VARCHAR(160) DEFAULT NULL,
+  `notes` VARCHAR(255) DEFAULT NULL,
+  `added_by_uid` VARCHAR(128) DEFAULT NULL,
+  `last_login_at` DATETIME DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uq_approved_members_email` (`email`),
+  KEY `idx_approved_members_status` (`status`),
+  KEY `idx_approved_members_uid` (`firebase_uid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------------------------
+-- 12. upi_sync_settings (per-user super.money Android companion auto-sync prefs)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `upi_sync_settings` (
+  `user_id` VARCHAR(128) NOT NULL,
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `auto_categorize` TINYINT(1) NOT NULL DEFAULT 1,
+  `source_package` VARCHAR(120) NOT NULL DEFAULT 'money.super.payments',
+  `device_name` VARCHAR(120) DEFAULT NULL,
+  `last_sync_at` DATETIME DEFAULT NULL,
+  `last_sync_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `total_synced_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`),
+  CONSTRAINT `fk_upi_sync_settings_user`
     FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
     ON DELETE CASCADE
     ON UPDATE CASCADE

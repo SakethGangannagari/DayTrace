@@ -10,11 +10,10 @@ import {
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
   signInWithPopup,
   signOut,
   sendPasswordResetEmail,
-  updateProfile as updateAuthProfile,
+  sendEmailVerification,
   updatePassword,
   EmailAuthProvider,
   reauthenticateWithCredential,
@@ -111,7 +110,15 @@ export function AppProvider({ children }) {
     isLocalImportDismissed()
   );
   const [importingLocal, setImportingLocal] = useState(false);
+  const [accessDeniedMessage, setAccessDeniedMessage] = useState('');
+  const [verificationEmail, setVerificationEmail] = useState('');
+  const unverifiedUserRef = useRef(null);
   const pendingRegisterNameRef = useRef('');
+  const clearAccessDenied = useCallback(() => {
+    setAccessDeniedMessage('');
+    setVerificationEmail('');
+    unverifiedUserRef.current = null;
+  }, []);
 
   const resetInMemoryState = useCallback(() => {
     setUserProfile(null);
@@ -150,6 +157,26 @@ export function AppProvider({ children }) {
         setReminders(Array.isArray(data.reminders) ? data.reminders : []);
         setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       } catch (err) {
+        if (err?.status === 403) {
+          if (err?.code === 'EMAIL_NOT_VERIFIED') {
+            const msg = 'Please verify your email address before accessing DayTrace.';
+            unverifiedUserRef.current = fbUser;
+            setVerificationEmail(fbUser.email || '');
+            setAccessDeniedMessage(msg);
+            resetInMemoryState();
+            setAuthUser(null);
+            // Keep unverified user strictly out of app state; do not call signOut until they resend or retry
+            return { denied: true, code: 'EMAIL_NOT_VERIFIED', message: msg };
+          }
+          const deniedMsg = 'Access denied. Please contact the administrator';
+          unverifiedUserRef.current = null;
+          setVerificationEmail('');
+          setAccessDeniedMessage(deniedMsg);
+          resetInMemoryState();
+          setAuthUser(null);
+          if (auth) await signOut(auth).catch(() => {});
+          return { denied: true, code: 'ACCESS_DENIED', message: deniedMsg };
+        }
         addToast(
           err?.message || 'Could not reach the DayTrace MySQL backend on port 5000.',
           'error'
@@ -162,13 +189,15 @@ export function AppProvider({ children }) {
             email: fbUser.email || '',
             avatarUrl: fbUser.photoURL || '',
             timezone: DEFAULT_USER_PREFERENCES.timezone,
+            isAdmin: false,
           }
         );
       } finally {
         setDataLoading(false);
       }
+      return { denied: false };
     },
-    [addToast]
+    [addToast, resetInMemoryState]
   );
 
   // Firebase Auth listener -> fetches user's isolated MySQL workspace
@@ -186,11 +215,15 @@ export function AppProvider({ children }) {
         return;
       }
 
-      setAuthUser(fbUser);
-      setAuthLoading(false);
+      setAccessDeniedMessage('');
+      setAuthLoading(true);
       const preferredName = pendingRegisterNameRef.current;
       pendingRegisterNameRef.current = '';
-      await loadWorkspace(fbUser, preferredName);
+      const res = await loadWorkspace(fbUser, preferredName);
+      if (!res?.denied) {
+        setAuthUser(fbUser);
+      }
+      setAuthLoading(false);
     });
 
     return () => unsubAuth();
@@ -210,52 +243,51 @@ export function AppProvider({ children }) {
     return () => clearInterval(id);
   }, [authUser]);
 
-  // === Auth Actions (Firebase Authentication) ===
+  // === Auth Actions (Invite-Only Firebase Authentication; public registration disabled) ===
   const login = useCallback(async (email, password) => {
     if (!auth) throw new Error('Firebase is not configured yet. Please check .env.local.');
+    setAccessDeniedMessage('');
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      await cred.user.reload().catch(() => {});
+      await cred.user.getIdToken(true).catch(() => {});
+      const res = await loadWorkspace(cred.user);
+      if (res?.denied) {
+        throw new Error(res.message || 'Access denied. Please contact the administrator');
+      }
       addToast(`Welcome back${cred.user.displayName ? `, ${cred.user.displayName.split(' ')[0]}` : ''}.`);
       return cred.user;
     } catch (err) {
+      if (
+        err?.message === 'Access denied. Please contact the administrator' ||
+        err?.message === 'Please verify your email address before accessing DayTrace.'
+      ) {
+        throw err;
+      }
       throw new Error(friendlyAuthError(err));
     }
-  }, [addToast]);
+  }, [addToast, loadWorkspace]);
 
   const loginWithGoogle = useCallback(async () => {
     if (!auth || !googleProvider) {
       throw new Error('Firebase is not configured yet. Please check .env.local.');
     }
+    setAccessDeniedMessage('');
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      const res = await loadWorkspace(cred.user);
+      if (res?.denied) {
+        throw new Error(res.message || 'Access denied. Please contact the administrator');
+      }
       addToast(`Signed in as ${cred.user.displayName || cred.user.email}.`);
       return cred.user;
     } catch (err) {
+      if (err?.message === 'Access denied. Please contact the administrator') {
+        throw err;
+      }
       throw new Error(friendlyAuthError(err));
     }
-  }, [addToast]);
-
-  const register = useCallback(async ({ name, email, password }) => {
-    if (!auth) throw new Error('Firebase is not configured yet. Please check .env.local.');
-    const trimmedName = name?.trim() || '';
-    pendingRegisterNameRef.current = trimmedName;
-    try {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      if (trimmedName) {
-        await updateAuthProfile(cred.user, { displayName: trimmedName });
-      }
-      // Guarantee MySQL user row stores the exact display name even if onAuthStateChanged raced first
-      if (trimmedName) {
-        const updated = await updateProfileApi({ name: trimmedName }).catch(() => null);
-        if (updated) setUserProfile(updated);
-      }
-      addToast('Account created! Your private DayTrace workspace is ready.');
-      return cred.user;
-    } catch (err) {
-      pendingRegisterNameRef.current = '';
-      throw new Error(friendlyAuthError(err));
-    }
-  }, [addToast]);
+  }, [addToast, loadWorkspace]);
 
   const resetPassword = useCallback(async (email) => {
     if (!auth) throw new Error('Firebase is not configured yet. Please check .env.local.');
@@ -266,7 +298,24 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  const resendVerificationEmail = useCallback(async () => {
+    const targetUser = unverifiedUserRef.current || auth?.currentUser;
+    if (!targetUser) {
+      throw new Error('Please sign in first to send a verification email.');
+    }
+    try {
+      await sendEmailVerification(targetUser);
+      addToast(`Verification email sent to ${targetUser.email}. Check your inbox and spam folder.`);
+      return true;
+    } catch (err) {
+      throw new Error(friendlyAuthError(err));
+    }
+  }, [addToast]);
+
   const logout = useCallback(async () => {
+    unverifiedUserRef.current = null;
+    setVerificationEmail('');
+    setAccessDeniedMessage('');
     if (auth) await signOut(auth);
     setAuthUser(null);
     resetInMemoryState();
@@ -685,9 +734,13 @@ export function AppProvider({ children }) {
     dismissToast,
     login,
     loginWithGoogle,
-    register,
     resetPassword,
     logout,
+    isAdmin: Boolean(userProfile?.isAdmin),
+    accessDeniedMessage,
+    verificationEmail,
+    resendVerificationEmail,
+    clearAccessDenied,
     changePassword,
     updateProfile,
     updatePreferences,

@@ -36,6 +36,13 @@ export const PAYMENT_METHODS = [
   'Other',
 ];
 
+export const ENTRY_KINDS = [
+  { id: 'standard', label: 'Standard' },
+  { id: 'refund', label: 'Refund' },
+  { id: 'cashback', label: 'Cashback' },
+  { id: 'self_transfer', label: 'Self Transfer' },
+];
+
 export const EXPENSE_CHART_COLORS = [
   '#7C3AED',
   '#EF4444',

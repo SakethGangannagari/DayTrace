@@ -5,7 +5,15 @@ import { AuthLayout } from './AuthLayout';
 import { useApp } from '../../context/AppContext';
 
 export function LoginPage() {
-  const { login, loginWithGoogle, isFirebaseConfigured } = useApp();
+  const {
+    login,
+    loginWithGoogle,
+    isFirebaseConfigured,
+    accessDeniedMessage,
+    verificationEmail,
+    resendVerificationEmail,
+    clearAccessDenied,
+  } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const redirectTo = location.state?.from?.pathname || '/';
@@ -15,6 +23,8 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [sendingVerify, setSendingVerify] = useState(false);
+  const [verifySent, setVerifySent] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -23,6 +33,7 @@ export function LoginPage() {
       return;
     }
     setError('');
+    clearAccessDenied?.();
     setSubmitting(true);
     try {
       await login(email.trim(), password);
@@ -36,6 +47,7 @@ export function LoginPage() {
 
   const handleGoogleSignIn = async () => {
     setError('');
+    clearAccessDenied?.();
     setGoogleLoading(true);
     try {
       await loginWithGoogle();
@@ -47,15 +59,55 @@ export function LoginPage() {
     }
   };
 
+  const visibleError = error || accessDeniedMessage;
+
   return (
     <AuthLayout
       title="Welcome back"
       subtitle="Sign in to continue your diary and daily work tracker."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 text-sm text-rose-700 dark:text-rose-300">
-            {error}
+        {visibleError && !verificationEmail && (
+          <div
+            role="alert"
+            className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 text-sm text-rose-700 dark:text-rose-300"
+          >
+            {visibleError}
+          </div>
+        )}
+
+        {verificationEmail && (
+          <div
+            role="alert"
+            className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 px-3.5 py-3 text-xs text-amber-800 dark:text-amber-200 space-y-2.5"
+          >
+            <p className="font-semibold">Email verification required</p>
+            <p className="leading-relaxed">
+              Your email <strong>{verificationEmail}</strong> is not verified yet in Firebase
+              Authentication. Verify it using the link we send you—or sign in with Google below
+              (Gmail accounts are verified automatically).
+            </p>
+            <button
+              type="button"
+              disabled={sendingVerify}
+              onClick={async () => {
+                setSendingVerify(true);
+                setError('');
+                try {
+                  await resendVerificationEmail();
+                  setVerifySent(true);
+                } catch (err) {
+                  setError(err.message);
+                } finally {
+                  setSendingVerify(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 text-xs transition disabled:opacity-50"
+            >
+              {sendingVerify && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {verifySent ? 'Verification Email Sent — Resend' : 'Send Verification Email'}
+            </button>
+            {error && <p className="text-rose-600 dark:text-rose-400">{error}</p>}
           </div>
         )}
 
@@ -150,11 +202,8 @@ export function LoginPage() {
         Continue with Google
       </button>
 
-      <p className="text-center text-sm text-slate-500 dark:text-slate-400 mt-6">
-        New to DayTrace?{' '}
-        <Link to="/register" className="font-medium text-brand-600 dark:text-brand-400 hover:underline">
-          Create an account
-        </Link>
+      <p className="text-center text-xs text-slate-500 dark:text-slate-400 mt-6">
+        Invite-only access. Contact the administrator to request an account.
       </p>
     </AuthLayout>
   );

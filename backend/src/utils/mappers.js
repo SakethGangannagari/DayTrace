@@ -7,6 +7,7 @@ export function mapUserRow(row, settingsRow) {
     id: row.id,
     name: row.name,
     email: row.email,
+    accessRole: row.access_role || 'member',
     role: row.role || '',
     location: row.location || '',
     bio: row.bio || '',

@@ -60,6 +60,15 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Android companion app generated files & Firebase config
+android-app/.gradle/
+android-app/local.properties
+android-app/**/build/
+android-app/app/google-services.json
+*.apk
+*.aab
+*.jks
+
 # Editor & OS
 .vscode/*
 !.vscode/extensions.json

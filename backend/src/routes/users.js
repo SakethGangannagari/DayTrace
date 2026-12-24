@@ -13,7 +13,13 @@ router.get('/me', async (req, res, next) => {
     await ensureUserExists(req.user);
     const [[userRow]] = await pool.execute('SELECT * FROM users WHERE id = ?', [req.user.uid]);
     const [[settingsRow]] = await pool.execute('SELECT * FROM user_settings WHERE user_id = ?', [req.user.uid]);
-    res.json({ user: mapUserRow(userRow, settingsRow) });
+    res.json({
+      user: {
+        ...mapUserRow(userRow, settingsRow),
+        accessRole: req.user.accessRole || 'member',
+        isAdmin: Boolean(req.user.isAdmin),
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -43,7 +49,13 @@ router.put('/me', async (req, res, next) => {
 
     const [[userRow]] = await pool.execute('SELECT * FROM users WHERE id = ?', [uid]);
     const [[settingsRow]] = await pool.execute('SELECT * FROM user_settings WHERE user_id = ?', [uid]);
-    res.json({ user: mapUserRow(userRow, settingsRow) });
+    res.json({
+      user: {
+        ...mapUserRow(userRow, settingsRow),
+        accessRole: req.user.accessRole || 'member',
+        isAdmin: Boolean(req.user.isAdmin),
+      },
+    });
   } catch (err) {
     next(err);
   }
