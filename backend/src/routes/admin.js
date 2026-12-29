@@ -6,8 +6,6 @@ import { cleanText } from '../utils/sanitize.js';
 
 const router = Router();
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
 function mapMemberRow(row) {
   return {
     id: row.id,
@@ -52,40 +50,9 @@ router.get('/members', async (_req, res, next) => {
   }
 });
 
-// POST /api/admin/members — approve a new email address
-router.post('/members', async (req, res, next) => {
-  try {
-    const email = String(req.body.email || '').trim().toLowerCase();
-    if (!email || !EMAIL_RE.test(email)) {
-      return res.status(400).json({ error: 'Please enter a valid email address.' });
-    }
-    const displayName = cleanText(req.body.displayName || '', 160);
-    const notes = cleanText(req.body.notes || '', 255);
-    const role = req.body.role === 'admin' ? 'admin' : 'member';
-
-    const [[existing]] = await pool.execute(
-      'SELECT id FROM approved_members WHERE email = ? LIMIT 1',
-      [email]
-    );
-    if (existing) {
-      return res.status(409).json({ error: 'This email address is already in the approved members list.' });
-    }
-
-    const [result] = await pool.execute(
-      `INSERT INTO approved_members (email, role, status, display_name, notes, added_by_uid)
-       VALUES (?, ?, 'active', ?, ?, ?)`,
-      [email, role, displayName, notes, req.user.uid]
-    );
-
-    const [[row]] = await pool.execute(
-      `SELECT id, email, role, status, firebase_uid, display_name, notes, last_login_at, created_at, updated_at
-       FROM approved_members WHERE id = ?`,
-      [result.insertId]
-    );
-    res.status(201).json({ member: mapMemberRow(row) });
-  } catch (err) {
-    next(err);
-  }
+// Only authenticated signup requests may create memberships.
+router.post('/members', (_req, res) => {
+  res.status(405).set('Allow', 'GET').json({ error: 'Ask the user to register first.' });
 });
 
 // PATCH /api/admin/members/:id — activate/deactivate or update metadata

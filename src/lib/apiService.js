@@ -266,17 +266,9 @@ export async function deleteNotificationApi(id) {
   return apiRequest(`/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-// Invite-Only Admin Dashboard (STRICTLY admin-only; never reads private member data)
+// Access requests (STRICTLY admin-only; never reads private member data)
 export async function fetchAdminMembersApi() {
   return apiRequest('/admin/members');
-}
-
-export async function addAdminMemberApi(payload) {
-  const { member } = await apiRequest('/admin/members', {
-    method: 'POST',
-    body: payload,
-  });
-  return member;
 }
 
 export async function updateAdminMemberApi(id, payload) {

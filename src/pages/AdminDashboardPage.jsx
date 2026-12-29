@@ -3,8 +3,6 @@ import {
   CheckCircle2,
   Loader2,
   Lock,
-  Mail,
-  Plus,
   Search,
   ShieldCheck,
   Trash2,
@@ -14,13 +12,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
-  addAdminMemberApi,
   fetchAdminMembersApi,
   removeAdminMemberApi,
   updateAdminMemberApi,
 } from '../lib/apiService';
 import { formatRelativeTime } from '../lib/dateUtils';
-import { Modal } from '../components/ui/Modal';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { EmptyState } from '../components/ui/EmptyState';
 
@@ -34,13 +30,6 @@ export function AdminDashboardPage() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-
-  const [addOpen, setAddOpen] = useState(false);
-  const [newEmail, setNewEmail] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newNotes, setNewNotes] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState('');
 
   const [removeTarget, setRemoveTarget] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -80,35 +69,6 @@ export function AdminDashboardPage() {
       );
     });
   }, [members, query, statusFilter]);
-
-  const handleAddMember = async (e) => {
-    e.preventDefault();
-    const trimmed = newEmail.trim().toLowerCase();
-    if (!trimmed) {
-      setFormError('Email address is required.');
-      return;
-    }
-    setSaving(true);
-    setFormError('');
-    try {
-      await addAdminMemberApi({
-        email: trimmed,
-        displayName: newName.trim(),
-        notes: newNotes.trim(),
-        role: 'member',
-      });
-      setNewEmail('');
-      setNewName('');
-      setNewNotes('');
-      setAddOpen(false);
-      addToast(`${trimmed} added to approved members.`);
-      await loadMembers();
-    } catch (err) {
-      setFormError(err?.message || 'Could not add approved email.');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const handleToggleStatus = async (member, decision) => {
     setBusyId(member.id);
@@ -184,13 +144,15 @@ export function AdminDashboardPage() {
         <button
           type="button"
           onClick={() => {
-            setFormError('');
-            setAddOpen(true);
+            setQuery('');
+            setStatusFilter('pending');
+            loadMembers();
           }}
+          disabled={loading || busyId !== null}
           className="dt-btn-primary self-start sm:self-auto"
         >
-          <Plus className="w-4 h-4" />
-          Add Approved Email
+          <UserCheck className="w-4 h-4" />
+          Review requests ({stats.pending ?? 0})
         </button>
       </div>
 
@@ -230,7 +192,7 @@ export function AdminDashboardPage() {
             Manage Members
           </h2>
           <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
-            Review new accounts here. Approved members must verify their email before accessing DayTrace.
+            Accept or deny new requests here. Members also need a verified email to sign in.
           </p>
         </div>
         <div className="p-5 border-b border-slate-100 dark:border-[#263247] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -272,13 +234,13 @@ export function AdminDashboardPage() {
         {loading ? (
           <div className="flex items-center justify-center py-14 text-sm text-slate-500 gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-[#7C3AED]" />
-            Loading approved members...
+            Loading members...
           </div>
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={Users}
-            title="No matching members"
-            description="New registration requests appear under Pending."
+            title={statusFilter === 'pending' && !query ? 'No pending requests' : 'No matching members'}
+            description="Select Review requests to check for new registrations."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -354,9 +316,9 @@ export function AdminDashboardPage() {
                       ) : m.status === 'pending' ? (
                         <div className="inline-flex items-center gap-2">
                           <button className="dt-btn-primary px-3 py-2 text-xs" disabled={busyId !== null}
-                            onClick={() => handleToggleStatus(m, 'active')}>Approve</button>
+                            onClick={() => handleToggleStatus(m, 'active')}>Accept</button>
                           <button className="rounded-lg px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300 border border-rose-400/50"
-                            disabled={busyId !== null} onClick={() => handleToggleStatus(m, 'rejected')}>Reject</button>
+                            disabled={busyId !== null} onClick={() => handleToggleStatus(m, 'rejected')}>Deny</button>
                         </div>
                       ) : (
                         <div className="inline-flex items-center gap-1.5">
@@ -374,7 +336,7 @@ export function AdminDashboardPage() {
                             ) : (
                               <>
                                 <UserCheck className="w-3.5 h-3.5" />
-                                {m.status === 'rejected' ? 'Approve' : 'Activate'}
+                                {m.status === 'rejected' ? 'Accept' : 'Activate'}
                               </>
                             )}
                           </button>
@@ -398,82 +360,6 @@ export function AdminDashboardPage() {
           </div>
         )}
       </section>
-
-      {/* Add Approved Email Modal */}
-      <Modal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        title="Add Approved Email"
-        subtitle="Only verified accounts matching an active approved email can sign in."
-        size="sm"
-        footer={
-          <>
-            <button type="button" onClick={() => setAddOpen(false)} className="dt-btn-secondary">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="add-member-form"
-              disabled={saving}
-              className="dt-btn-primary"
-            >
-              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              Approve Email
-            </button>
-          </>
-        }
-      >
-        <form id="add-member-form" onSubmit={handleAddMember} className="space-y-4">
-          {formError && (
-            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
-              {formError}
-            </div>
-          )}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Email Address *
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={newEmail}
-                onChange={(e) => {
-                  setNewEmail(e.target.value);
-                  setFormError('');
-                }}
-                placeholder="member@example.com"
-                className="dt-input pl-9"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Display Name (Optional)
-            </label>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Alex"
-              className="dt-input"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Internal Note (Optional)
-            </label>
-            <input
-              type="text"
-              value={newNotes}
-              onChange={(e) => setNewNotes(e.target.value)}
-              placeholder="e.g. Family / Team invite"
-              className="dt-input"
-            />
-          </div>
-        </form>
-      </Modal>
 
       {/* Remove Access Confirmation */}
       <ConfirmModal

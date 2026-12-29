@@ -100,14 +100,17 @@ export async function requireAuth(req, res, next) {
     if (!member || (member.firebase_uid && member.firebase_uid !== uid)) {
       return res.status(403).json({ error: ACCESS_DENIED_MESSAGE, code: 'ACCESS_DENIED' });
     }
-    if (!emailVerified) {
-      return res.status(403).json({ error: 'Verify your email before accessing DayTrace.', code: 'EMAIL_NOT_VERIFIED' });
+    if (member.status === 'rejected') {
+      return res.status(403).json({ code: 'APPROVAL_REJECTED', error: 'Access denied. Contact the administrator if you think this was a mistake.' });
     }
     if (member.status === 'pending') {
-      return res.status(403).json({ code: 'APPROVAL_PENDING', error: 'Your request is awaiting admin approval. Sign in again after approval.' });
+      return res.status(403).json({
+        code: emailVerified ? 'APPROVAL_PENDING' : 'PENDING_UNVERIFIED',
+        error: 'Your request has been sent to the administrator. Sign in again after they accept it.',
+      });
     }
-    if (member.status === 'rejected') {
-      return res.status(403).json({ code: 'APPROVAL_REJECTED', error: 'Your request was declined. Contact the administrator for review.' });
+    if (!emailVerified) {
+      return res.status(403).json({ error: 'Verify your email before accessing DayTrace.', code: 'EMAIL_NOT_VERIFIED' });
     }
     if (member.status !== 'active') {
       return res.status(403).json({ error: ACCESS_DENIED_MESSAGE, code: 'ACCESS_DENIED' });

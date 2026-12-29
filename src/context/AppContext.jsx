@@ -164,7 +164,8 @@ export function AppProvider({ children }) {
       } catch (err) {
         if (auth.currentUser !== fbUser) return { denied: true };
         if (err?.status === 403) {
-          if (err?.code === 'EMAIL_NOT_VERIFIED') {
+          if (err.code === 'EMAIL_NOT_VERIFIED' || err.code === 'PENDING_UNVERIFIED') {
+            setApprovalPending(err.code === 'PENDING_UNVERIFIED');
             const msg = 'Please verify your email address before accessing DayTrace.';
             unverifiedUserRef.current = fbUser;
             setVerificationEmail(fbUser.email || '');

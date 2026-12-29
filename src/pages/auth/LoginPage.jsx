@@ -73,7 +73,8 @@ export function LoginPage({ registering = false }) {
       <form onSubmit={handleSubmit} className="space-y-4">
         {approvalPending && !error ? (
           <div role="status" className="rounded-xl bg-amber-50 text-amber-900 p-4 text-sm">
-            <strong className="block mb-1">Pending approval</strong>{visibleError}
+            <strong className="block mb-1">Waiting for access</strong>
+            {verificationEmail ? 'Your request has been sent to the administrator. You need their approval and a verified email to open DayTrace.' : visibleError}
           </div>
         ) : visibleError && !verificationEmail && (
           <div
@@ -91,8 +92,7 @@ export function LoginPage({ registering = false }) {
           >
             <p className="font-semibold">Email verification required</p>
             <p className="leading-relaxed">
-              Check <strong>{verificationEmail}</strong> for a verification link, then sign in again.
-              New accounts also need administrator approval.
+              Check <strong>{verificationEmail}</strong> for a verification link, then sign in again{approvalPending ? ' after approval' : ''}.
             </p>
             <button
               type="button"

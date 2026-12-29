@@ -42,22 +42,25 @@ test('Registration, decisions and per-request access', async t => {
   const server = app.listen(0,'127.0.0.1');
   t.after(()=>server.close());
   await once(server,'listening');
-  async function request(token, path='bootstrap', body, status=200) {
+  async function request(token, path='bootstrap', body, status=200, method=body?'PATCH':'GET') {
     const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{
-      method:body?'PATCH':'GET', headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      method, headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:body ? JSON.stringify(body) : undefined
     });
     const data=await r.json();
     assert.equal(r.status,status,JSON.stringify(data));
     return data;
   }
-  assert.equal((await request('unverified','bootstrap',null,403)).code,'EMAIL_NOT_VERIFIED');
+  assert.equal((await request('unverified','bootstrap',null,403)).code,'PENDING_UNVERIFIED');
+  await request('owner','admin/members',{email:'new@example.org'},405,'POST');
+  assert.equal((await request('owner','admin/members')).stats.pending,1);
   assert.equal((await request('member','bootstrap',null,403)).code,'APPROVAL_PENDING');
-  assert.equal(members.length,1);
+  assert.equal(members.length,2); // One applicant and the owner.
   await request('member','finance',null,403);
   assert.equal((await request('owner')).isAdmin,true);
   assert.equal((await request('owner','admin/members')).stats.pending,1);
   const path='admin/members/1';
+  await request('member',path,{status:'active'},403);
   await request('owner',path,{status:'rejected',expectedStatus:'pending'});
   assert.equal((await request('member','bootstrap',null,403)).code,'APPROVAL_REJECTED');
   await request('owner',path,{status:'active',expectedStatus:'pending'},409);
@@ -73,5 +76,6 @@ test('Registration, decisions and per-request access', async t => {
   members.length=0;
   await request('member','bootstrap',null,403);
   await request('owner',path,{status:'active',expectedStatus:'pending'});
+  assert.equal((await request('unverified','bootstrap',null,403)).code,'EMAIL_NOT_VERIFIED');
   await request('member');
 });
