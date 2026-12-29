@@ -7,7 +7,7 @@ export const ACCESS_DENIED_MESSAGE = 'Access denied. Please contact the administ
 
 /**
  * Verifies Firebase ID token from Authorization: Bearer <token>, requires a
- * verified email address, and enforces invite-only access against MySQL
+ * verified email address, and enforces admin-approved access against MySQL
  * approved_members (plus designated ADMIN_FIREBASE_UID from backend/.env).
  */
 export async function requireAuth(req, res, next) {
@@ -79,37 +79,50 @@ export async function requireAuth(req, res, next) {
       });
     }
 
-    // Non-admin: check approved_members FIRST so unapproved users always get generic Access Denied
-    const [[member]] = await pool.execute(
-      `SELECT id, role, status, firebase_uid
-       FROM approved_members
-       WHERE email = ?
-       LIMIT 1`,
-      [email]
-    );
-
-    if (!member || member.status !== 'active') {
-      return res.status(403).json({
-        error: ACCESS_DENIED_MESSAGE,
-        code: 'ACCESS_DENIED',
-      });
+    // Only bootstrap may enqueue requests. Repeated sign-ins never reset a decision.
+    const lookup = async () => {
+      const [[row]] = await pool.execute(
+        'SELECT id, role, status, firebase_uid FROM approved_members WHERE email = ? LIMIT 1',
+        [email]
+      );
+      return row;
+    };
+    let member = await lookup();
+    if (!member && req.baseUrl === '/api/bootstrap' && req.method === 'GET') {
+      await pool.execute(
+        `INSERT INTO approved_members (email, role, status, firebase_uid)
+         VALUES (?, 'member', 'pending', ?) ON DUPLICATE KEY UPDATE id = id`,
+        [email, uid]
+      );
+      member = await lookup();
     }
 
-    // Approved member must still verify their email address before accessing data
+    if (!member || (member.firebase_uid && member.firebase_uid !== uid)) {
+      return res.status(403).json({ error: ACCESS_DENIED_MESSAGE, code: 'ACCESS_DENIED' });
+    }
     if (!emailVerified) {
-      return res.status(403).json({
-        error: 'Please verify your email address before accessing DayTrace.',
-        code: 'EMAIL_NOT_VERIFIED',
-      });
+      return res.status(403).json({ error: 'Verify your email before accessing DayTrace.', code: 'EMAIL_NOT_VERIFIED' });
+    }
+    if (member.status === 'pending') {
+      return res.status(403).json({ code: 'APPROVAL_PENDING', error: 'Your request is awaiting admin approval. Sign in again after approval.' });
+    }
+    if (member.status === 'rejected') {
+      return res.status(403).json({ code: 'APPROVAL_REJECTED', error: 'Your request was declined. Contact the administrator for review.' });
+    }
+    if (member.status !== 'active') {
+      return res.status(403).json({ error: ACCESS_DENIED_MESSAGE, code: 'ACCESS_DENIED' });
     }
 
     // Link Firebase UID & record last login timestamp (no private user data touched)
-    await pool.execute(
+    const [linked] = await pool.execute(
       `UPDATE approved_members
        SET firebase_uid = COALESCE(firebase_uid, ?), last_login_at = ?
-       WHERE id = ?`,
-      [uid, nowMysql, member.id]
+       WHERE id = ? AND status = 'active' AND (firebase_uid IS NULL OR BINARY firebase_uid = ?)`,
+      [uid, nowMysql, member.id, uid]
     );
+    if (!linked.affectedRows) {
+      return res.status(403).json({ error: ACCESS_DENIED_MESSAGE, code: 'ACCESS_DENIED' });
+    }
     await pool.execute('UPDATE users SET access_role = ? WHERE id = ?', [
       member.role === 'admin' ? 'admin' : 'member',
       uid,

@@ -110,13 +110,13 @@ export function AdminDashboardPage() {
     }
   };
 
-  const handleToggleStatus = async (member) => {
+  const handleToggleStatus = async (member, decision) => {
     setBusyId(member.id);
-    const nextStatus = member.status === 'active' ? 'inactive' : 'active';
+    const nextStatus = decision || (member.status === 'active' ? 'inactive' : 'active');
     try {
-      await updateAdminMemberApi(member.id, { status: nextStatus });
+      await updateAdminMemberApi(member.id, { status: nextStatus, expectedStatus: member.status });
       addToast(
-        nextStatus === 'active'
+        nextStatus === 'rejected' ? `${member.email} declined.` : nextStatus === 'active'
           ? `${member.email} activated.`
           : `${member.email} deactivated. Their data remains preserved.`,
         'info'
@@ -176,7 +176,7 @@ export function AdminDashboardPage() {
               Admin Dashboard
             </h1>
             <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
-              Manage invite-only member access and approval status
+              Review registration requests and manage access
             </p>
           </div>
         </div>
@@ -207,7 +207,7 @@ export function AdminDashboardPage() {
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
-          { label: 'Total Approved', value: stats.total, color: 'text-[#7C3AED] dark:text-[#A78BFA]' },
+          { label: 'Pending Requests', value: stats.pending ?? 0, color: 'text-[#7C3AED] dark:text-[#A78BFA]' },
           { label: 'Active Members', value: stats.active, color: 'text-emerald-600 dark:text-emerald-400' },
           { label: 'Inactive', value: stats.inactive, color: 'text-slate-600 dark:text-[#94A3B8]' },
           { label: 'Verified Sign-Ins', value: stats.signedIn, color: 'text-sky-600 dark:text-sky-400' },
@@ -230,7 +230,7 @@ export function AdminDashboardPage() {
             Manage Members
           </h2>
           <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
-            Grant, pause, or revoke invite-only access by email address. Saved user data is never deleted when revoking access.
+            Review new accounts here. Approved members must verify their email before accessing DayTrace.
           </p>
         </div>
         <div className="p-5 border-b border-slate-100 dark:border-[#263247] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -240,12 +240,13 @@ export function AdminDashboardPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search approved emails..."
+              placeholder="Search members..."
               className="dt-input pl-9 py-2 text-xs"
             />
           </div>
-          <div className="flex items-center gap-1.5">
-            {['all', 'active', 'inactive'].map((st) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={loadMembers} disabled={loading} className="text-xs font-semibold text-brand-600 dark:text-brand-400">Refresh</button>
+            {['all', 'pending', 'active', 'inactive', 'rejected'].map((st) => (
               <button
                 key={st}
                 type="button"
@@ -276,8 +277,8 @@ export function AdminDashboardPage() {
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={Users}
-            title="No approved members found"
-            description="Add an approved email address to grant invite-only access to DayTrace."
+            title="No matching members"
+            description="New registration requests appear under Pending."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -339,7 +340,7 @@ export function AdminDashboardPage() {
                             m.status === 'active' ? 'bg-emerald-500' : 'bg-slate-400'
                           }`}
                         />
-                        {m.status === 'active' ? 'Active' : 'Inactive'}
+                        {m.status.charAt(0).toUpperCase() + m.status.slice(1)}
                       </span>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums">
@@ -350,6 +351,13 @@ export function AdminDashboardPage() {
                         <span className="text-[11px] text-slate-400 dark:text-[#64748B]">
                           Protected Admin
                         </span>
+                      ) : m.status === 'pending' ? (
+                        <div className="inline-flex items-center gap-2">
+                          <button className="dt-btn-primary px-3 py-2 text-xs" disabled={busyId !== null}
+                            onClick={() => handleToggleStatus(m, 'active')}>Approve</button>
+                          <button className="rounded-lg px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300 border border-rose-400/50"
+                            disabled={busyId !== null} onClick={() => handleToggleStatus(m, 'rejected')}>Reject</button>
+                        </div>
                       ) : (
                         <div className="inline-flex items-center gap-1.5">
                           <button
@@ -366,7 +374,7 @@ export function AdminDashboardPage() {
                             ) : (
                               <>
                                 <UserCheck className="w-3.5 h-3.5" />
-                                Activate
+                                {m.status === 'rejected' ? 'Approve' : 'Activate'}
                               </>
                             )}
                           </button>

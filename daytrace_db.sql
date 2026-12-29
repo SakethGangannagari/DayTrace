@@ -283,7 +283,7 @@ CREATE TABLE IF NOT EXISTS `approved_members` (
   `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
   `email` VARCHAR(255) NOT NULL,
   `role` ENUM('admin', 'member') NOT NULL DEFAULT 'member',
-  `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+  `status` ENUM('active', 'inactive', 'pending', 'rejected') NOT NULL DEFAULT 'pending',
   `firebase_uid` VARCHAR(128) DEFAULT NULL,
   `display_name` VARCHAR(160) DEFAULT NULL,
   `notes` VARCHAR(255) DEFAULT NULL,

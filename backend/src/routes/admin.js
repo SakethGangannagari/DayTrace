@@ -16,7 +16,7 @@ function mapMemberRow(row) {
     status: row.status || 'active',
     displayName: row.display_name || '',
     notes: row.notes || '',
-    hasSignedIn: Boolean(row.firebase_uid),
+    hasSignedIn: Boolean(row.last_login_at),
     isDesignatedAdmin: Boolean(row.firebase_uid && env.adminFirebaseUids.includes(row.firebase_uid)),
     lastLoginAt: fromMysqlDateTime(row.last_login_at),
     createdAt: fromMysqlDateTime(row.created_at),
@@ -36,11 +36,12 @@ router.get('/members', async (_req, res, next) => {
     const [rows] = await pool.execute(
       `SELECT id, email, role, status, firebase_uid, display_name, notes, last_login_at, created_at, updated_at
        FROM approved_members
-       ORDER BY (role = 'admin') DESC, status ASC, created_at DESC`
+       ORDER BY (status = 'pending') DESC, (role = 'admin') DESC, status ASC, created_at DESC`
     );
     const members = rows.map(mapMemberRow);
     const stats = {
       total: members.length,
+      pending: members.filter((m) => m.status === 'pending').length,
       active: members.filter((m) => m.status === 'active').length,
       inactive: members.filter((m) => m.status === 'inactive').length,
       signedIn: members.filter((m) => m.hasSignedIn).length,
@@ -104,10 +105,19 @@ router.patch('/members/:id', async (req, res, next) => {
 
     const isProtectedAdmin =
       existing.firebase_uid && env.adminFirebaseUids.includes(existing.firebase_uid);
-    const nextStatus =
-      req.body.status === 'active' || req.body.status === 'inactive'
-        ? req.body.status
-        : existing.status;
+    const nextStatus = req.body.status ?? existing.status;
+    if (req.body.expectedStatus && req.body.expectedStatus !== existing.status) {
+      return res.status(409).json({ error: 'This request changed. Refresh the member list.' });
+    }
+    const transitions = {
+      pending: ['active', 'rejected'],
+      rejected: ['active'],
+      active: ['inactive'],
+      inactive: ['active'],
+    };
+    if (nextStatus !== existing.status && !transitions[existing.status]?.includes(nextStatus)) {
+      return res.status(400).json({ error: 'Invalid membership change.' });
+    }
 
     if (isProtectedAdmin && nextStatus !== 'active') {
       return res.status(400).json({ error: 'You cannot deactivate the designated administrator account.' });
@@ -127,12 +137,15 @@ router.patch('/members/:id', async (req, res, next) => {
     const notes =
       req.body.notes !== undefined ? cleanText(req.body.notes, 255) : existing.notes;
 
-    await pool.execute(
+    const [change] = await pool.execute(
       `UPDATE approved_members
        SET role = ?, status = ?, display_name = ?, notes = ?
-       WHERE id = ?`,
-      [nextRole, nextStatus, displayName, notes, memberId]
+       WHERE id = ? AND status = ?`,
+      [nextRole, nextStatus, displayName, notes, memberId, existing.status]
     );
+    if (!change.affectedRows) {
+      return res.status(409).json({ error: 'This request changed. Refresh the member list.' });
+    }
 
     const [[row]] = await pool.execute(
       `SELECT id, email, role, status, firebase_uid, display_name, notes, last_login_at, created_at, updated_at

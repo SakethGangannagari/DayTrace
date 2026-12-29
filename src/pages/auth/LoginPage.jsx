@@ -1,20 +1,21 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, Navigate } from 'react-router-dom';
 import { Mail, Lock, ArrowRight, Loader2 } from 'lucide-react';
 import { AuthLayout } from './AuthLayout';
 import { useApp } from '../../context/AppContext';
 
-export function LoginPage() {
+export function LoginPage({ registering = false }) {
   const {
     login,
+    isAuthenticated, authLoading,
     loginWithGoogle,
     isFirebaseConfigured,
-    accessDeniedMessage,
+    approvalPending, accessDeniedMessage,
     verificationEmail,
     resendVerificationEmail,
     clearAccessDenied,
   } = useApp();
-  const navigate = useNavigate();
+
   const location = useLocation();
   const redirectTo = location.state?.from?.pathname || '/';
 
@@ -33,11 +34,12 @@ export function LoginPage() {
       return;
     }
     setError('');
+    setVerifySent(false);
     clearAccessDenied?.();
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
-      navigate(redirectTo, { replace: true });
+      await login(email.trim(), password, registering);
+      setPassword('');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -47,11 +49,11 @@ export function LoginPage() {
 
   const handleGoogleSignIn = async () => {
     setError('');
+    setVerifySent(false);
     clearAccessDenied?.();
     setGoogleLoading(true);
     try {
       await loginWithGoogle();
-      navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -59,15 +61,21 @@ export function LoginPage() {
     }
   };
 
+  if (isAuthenticated && !authLoading) return <Navigate to={redirectTo} replace />;
+  if (registering && (verificationEmail || accessDeniedMessage)) return <Navigate to="/login" replace />;
   const visibleError = error || accessDeniedMessage;
 
   return (
     <AuthLayout
-      title="Welcome back"
-      subtitle="Sign in to continue your diary and daily work tracker."
+      title={registering ? 'Create your account' : 'Welcome back'}
+      subtitle={registering ? 'Verify your email and wait for admin approval before opening your diary.' : 'Sign in to continue your diary and daily work tracker.'}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {visibleError && !verificationEmail && (
+        {approvalPending && !error ? (
+          <div role="status" className="rounded-xl bg-amber-50 text-amber-900 p-4 text-sm">
+            <strong className="block mb-1">Pending approval</strong>{visibleError}
+          </div>
+        ) : visibleError && !verificationEmail && (
           <div
             role="alert"
             className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 text-sm text-rose-700 dark:text-rose-300"
@@ -83,9 +91,8 @@ export function LoginPage() {
           >
             <p className="font-semibold">Email verification required</p>
             <p className="leading-relaxed">
-              Your email <strong>{verificationEmail}</strong> is not verified yet in Firebase
-              Authentication. Verify it using the link we send you—or sign in with Google below
-              (Gmail accounts are verified automatically).
+              Check <strong>{verificationEmail}</strong> for a verification link, then sign in again.
+              New accounts also need administrator approval.
             </p>
             <button
               type="button"
@@ -134,12 +141,12 @@ export function LoginPage() {
             <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
               Password
             </label>
-            <Link
+            {!registering && <Link
               to="/forgot-password"
               className="text-xs font-medium text-brand-600 dark:text-brand-400 hover:underline"
             >
               Forgot password?
-            </Link>
+            </Link>}
           </div>
           <div className="relative">
             <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -149,7 +156,8 @@ export function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
               className="dt-input pl-10"
               placeholder="Enter your password"
-              autoComplete="current-password"
+              autoComplete={registering ? 'new-password' : 'current-password'}
+              minLength={registering ? 6 : undefined}
               required
             />
           </div>
@@ -157,17 +165,17 @@ export function LoginPage() {
 
         <button
           type="submit"
-          disabled={submitting || googleLoading || !isFirebaseConfigured}
+          disabled={authLoading || submitting || googleLoading || !isFirebaseConfigured}
           className="dt-btn-primary w-full py-2.5 mt-1"
         >
-          {submitting ? (
+          {submitting || (authLoading && !googleLoading) ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Signing in...
+              {registering ? 'Creating account…' : 'Checking access…'}
             </>
           ) : (
             <>
-              Sign in to DayTrace
+              {registering ? 'Create account' : 'Sign in to DayTrace'}
               <ArrowRight className="w-4 h-4" />
             </>
           )}
@@ -186,7 +194,7 @@ export function LoginPage() {
       <button
         type="button"
         onClick={handleGoogleSignIn}
-        disabled={submitting || googleLoading || !isFirebaseConfigured}
+        disabled={authLoading || submitting || googleLoading || !isFirebaseConfigured}
         className="dt-btn-secondary w-full"
       >
         {googleLoading ? (
@@ -203,7 +211,10 @@ export function LoginPage() {
       </button>
 
       <p className="text-center text-xs text-slate-500 dark:text-slate-400 mt-6">
-        Invite-only access. Contact the administrator to request an account.
+        {registering ? 'Already registered? ' : 'New to DayTrace? '}
+        <Link onClick={clearAccessDenied} className="font-semibold text-brand-600 dark:text-brand-400 hover:underline" to={registering ? '/login' : '/register'}>
+          {registering ? 'Sign in' : 'Create an account'}
+        </Link>
       </p>
     </AuthLayout>
   );
